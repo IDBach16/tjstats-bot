@@ -23,7 +23,8 @@ async def run_post(slot: str, generator_name: str | None = None) -> None:
     """Generate and post content for a given slot.
 
     Slots: 'screenshot' (morning), 'text' (afternoon), 'evening',
-           'biomechanics' (4th slot, some days), 'daily', or 'all'.
+           'pitch_clip' (1 PM EST nasty-pitch video), 'biomechanics',
+           'daily', or 'all'.
     If generator_name is provided, run that specific generator instead.
     """
     if generator_name:
@@ -46,9 +47,18 @@ async def run_post(slot: str, generator_name: str | None = None) -> None:
             await _generate_and_post(gens[2])
         else:
             log.info("No evening slot scheduled for today")
+    elif slot == "pitch_clip":
+        # By name, not by index. The pitch clip is gens[3] today, and a
+        # positional lookup is what would make `--slot biomechanics` post it.
+        gen = _by_name(gens, "pitch_clip")
+        if gen:
+            await _generate_and_post(gen)
+        else:
+            log.info("No pitch clip slot scheduled for today")
     elif slot == "biomechanics":
-        if len(gens) > 3:
-            await _generate_and_post(gens[3])
+        gen = _by_name(gens, "biomechanics_101")
+        if gen:
+            await _generate_and_post(gen)
         else:
             log.info("No biomechanics slot scheduled for today")
     elif slot == "daily":
@@ -60,6 +70,14 @@ async def run_post(slot: str, generator_name: str | None = None) -> None:
             await _generate_and_post(gen)
         for gen in get_daily_generators():
             await _generate_and_post(gen)
+
+
+def _by_name(gens: list, name: str):
+    """The scheduled generator with this name, or None."""
+    for gen in gens:
+        if gen.name == name:
+            return gen
+    return None
 
 
 async def _generate_and_post(generator) -> None:
@@ -208,7 +226,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="TJStats Baseball X Bot")
     parser.add_argument(
         "--slot",
-        choices=["screenshot", "text", "evening", "biomechanics", "daily", "all"],
+        choices=["screenshot", "text", "evening", "pitch_clip", "biomechanics", "daily", "all"],
         default="all",
         help="Which content slot to run (default: all)",
     )

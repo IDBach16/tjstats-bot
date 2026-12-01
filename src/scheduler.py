@@ -69,6 +69,9 @@ from .content.reds_summary import RedsSummaryGenerator
 # Newsroom — multi-agent player-analysis threads (Savant/FanGraphs data)
 from .content.newsroom import NewsroomGenerator
 
+# One pitch, on video, with the pitch's own velocity and movement.
+from .content.pitch_clip import PitchClipGenerator
+
 log = logging.getLogger(__name__)
 
 HISTORY_PATH = DATA_DIR / "post_history.json"
@@ -127,6 +130,7 @@ GENERATORS: dict[str, type[ContentGenerator]] = {
     "hitter_analysis": HitterAnalysisGenerator,
     "newsroom": NewsroomGenerator,
     "draft_prospect": DraftProspectGenerator,
+    "pitch_clip": PitchClipGenerator,
 }
 
 # Daily generators — these run every day in addition to the rotation schedule.
@@ -152,17 +156,26 @@ DAILY_GENERATORS: list[type[ContentGenerator]] = []
 # Third slot added 2026-10-15 (Ian): one rotating pitching-analysis post at
 # 17:00 UTC ('evening' slot, gens[2]), each built on a Lance Brozdowski
 # principle with a clip of the pitch it is about (content/pitch_ideas.py).
+# Fourth slot added 2026-12-01 (Ian): one nasty pitch on video at 18:00 UTC
+# ('pitch_clip' slot, gens[3]). A random qualified pitcher, one standout
+# pitch, the Savant clip plus velocity and movement. It is its own slot, not
+# another entry in _IDEAS, so the noon rotation stays on the same four-day cycle.
 _IDEAS = (ThrowItMoreGenerator, EraVsSkillGenerator, BestOffspeedGenerator, BatMissersGenerator)
 
 # Monday=0 … Sunday=6.
 SCHEDULE: dict[int, tuple[type[ContentGenerator], ...]] = {
-    d: (PitchingSummaryGenerator, HitterAnalysisGenerator, _IDEAS[d % len(_IDEAS)])
+    d: (
+        PitchingSummaryGenerator,
+        HitterAnalysisGenerator,
+        _IDEAS[d % len(_IDEAS)],
+        PitchClipGenerator,
+    )
     for d in range(7)
 }
 
 
 def get_generators_for_today() -> list[ContentGenerator]:
-    """Return today's rotation generators: Pitching Summary + Hitter Analysis."""
+    """Today's lineup: pitching summary, hitter card, evening idea, pitch clip."""
     dow = date.today().weekday()
     return [cls() for cls in SCHEDULE[dow]]
 
