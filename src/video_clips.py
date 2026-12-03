@@ -429,6 +429,36 @@ def get_game_strikeout_clip(game_pk: int, pitcher_id: int, pitcher_name: str) ->
     return None
 
 
+def download_play_clip(play_id: str, filename: str) -> Path | None:
+    """Download the Baseball Savant clip for one pitch.
+
+    ``play_id`` is the Stats API ``playId`` on that pitch. Savant embeds the
+    mp4 in ``sporty-videos?playId=``. Returns the local path, or None when
+    that pitch has no video.
+    """
+    _cleanup_old_clips()
+    output_path = CLIPS_DIR / filename
+    if output_path.exists() and output_path.stat().st_size > 0:
+        log.info("Pitch clip already downloaded: %s", output_path.name)
+        return output_path
+
+    sporty_url = f"https://baseballsavant.mlb.com/sporty-videos?playId={play_id}"
+    try:
+        resp = requests.get(sporty_url, timeout=15)
+        resp.raise_for_status()
+    except Exception:
+        log.warning("sporty-videos request failed for playId=%s", play_id, exc_info=True)
+        return None
+
+    mp4_url = extract_mp4_url(resp.text)
+    if not mp4_url:
+        log.info("No video for playId=%s", play_id)
+        return None
+    if _download_mp4(mp4_url, output_path):
+        return output_path
+    return None
+
+
 def get_pitcher_clip(pitcher_id: int, pitcher_name: str) -> Path | None:
     """Main entry point: find and download a video clip for a pitcher.
 

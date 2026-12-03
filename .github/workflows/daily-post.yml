@@ -7,6 +7,8 @@ on:
     # season ended), 18:00 and 21:00 (both BachTalk newsroom threads). A cron
     # with nothing to run still costs an Actions minute and shows up as a green
     # run that posted nothing, so the crons go with the schedule.
+    # 18:00 UTC came back on 2026-12-01 as the nasty-pitch clip (a real post,
+    # not the old newsroom thread).
     #
     # 10 AM EST (UTC-5) = 15:00 UTC — Pitching Summary card
     - cron: '0 15 * * *'
@@ -15,6 +17,11 @@ on:
     # 12 PM EST (UTC-5) = 17:00 UTC — rotating pitching-analysis post (evening
     # slot: Throw It More / ERA vs Skill / Best Offspeed / Bat-Missing Outliers)
     - cron: '0 17 * * *'
+    # 1 PM EST (UTC-5) = 18:00 UTC — nasty pitch clip. The hour between the
+    # noon analysis post and the 2 PM hitter card was empty (the old 18:00
+    # newsroom cron was removed with that slot). Hour >= 17 used to mean
+    # "evening", so the slot step below has its own 18:00 branch.
+    - cron: '0 18 * * *'
     # 2 PM EST (UTC-5) = 19:00 UTC — Hitter Analysis (Swing+ card)
     - cron: '0 19 * * *'
   workflow_dispatch:
@@ -30,9 +37,15 @@ on:
           - screenshot
           - text
           - evening
+          - pitch_clip
           - biomechanics
+      dry_run:
+        description: 'Generate the post and print it, but do not post to X'
+        required: false
+        default: false
+        type: boolean
       player:
-        description: 'pitching_summary only: post this pitcher (exact name), even if already featured'
+        description: 'pitching_summary or pitch_clip: post this pitcher (exact name), even if already featured'
         required: false
         default: ''
         type: string
@@ -82,6 +95,7 @@ on:
           - hitter_analysis
           - newsroom
           - draft_prospect
+          - pitch_clip
       newsroom_kind:
         description: 'Force a newsroom story kind (only when generator=newsroom; empty = auto-rank)'
         required: false
@@ -131,6 +145,13 @@ jobs:
               echo "slot=text" >> $GITHUB_OUTPUT
               echo "generator=" >> $GITHUB_OUTPUT
               echo "catchup=" >> $GITHUB_OUTPUT
+            elif [ "$HOUR" -ge 18 ]; then
+              # 1 PM EST (18:00 UTC) — one nasty pitch, video + metrics.
+              # Must be its own branch: hour 18 is >= 17, and without this
+              # the noon pitching-analysis slot would run again.
+              echo "slot=pitch_clip" >> $GITHUB_OUTPUT
+              echo "generator=" >> $GITHUB_OUTPUT
+              echo "catchup=" >> $GITHUB_OUTPUT
             elif [ "$HOUR" -ge 17 ]; then
               # 12 PM EST (17:00 UTC) — rotating pitching-analysis post
               echo "slot=evening" >> $GITHUB_OUTPUT
@@ -162,6 +183,11 @@ jobs:
           NEWSROOM_KIND: ${{ inputs.newsroom_kind }}
           PITCHER_OVERRIDE: ${{ inputs.player }}
         run: |
+          DRY_FLAG=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+            echo "Dry run — generating the post and skipping X."
+          fi
           if [ "${{ steps.slot.outputs.catchup }}" = "true" ]; then
             # Catch-up: check post history and run any missed morning slots
             echo "=== CATCH-UP MODE ==="
@@ -188,7 +214,7 @@ jobs:
             if [ -s missed_slots.txt ]; then
               while IFS= read -r slot; do
                 echo "--- Running missed slot: $slot ---"
-                python -m src.main --slot "$slot"
+                python -m src.main --slot "$slot" $DRY_FLAG
                 sleep 10
               done < missed_slots.txt
             else
@@ -196,10 +222,10 @@ jobs:
             fi
           elif [ -n "${{ steps.slot.outputs.generator }}" ]; then
             ARGS="--generator ${{ steps.slot.outputs.generator }}"
-            python -m src.main $ARGS
+            python -m src.main $ARGS $DRY_FLAG
           else
             ARGS="--slot ${{ steps.slot.outputs.slot }}"
-            python -m src.main $ARGS
+            python -m src.main $ARGS $DRY_FLAG
           fi
 
       - name: Commit post history
