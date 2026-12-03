@@ -3642,6 +3642,25 @@
       ]
     },
     {
+      "date": "2026-12-01T16:15:07.850843",
+      "generator": "pitching_summary",
+      "tweet_id": "2127798636079722724",
+      "tags": [
+        "pitching_summary",
+        "Ryan Weathers"
+      ]
+    },
+    {
+      "date": "2026-12-01T17:11:52.047623",
+      "generator": "era_vs_skill",
+      "tweet_id": "2127812888664371578",
+      "tags": [
+        "era_vs_skill",
+        "Tyler Phillips",
+        ""
+      ]
+    },
+    {
       "date": "2026-12-01T17:58:05.726810",
       "generator": "pitch_clip",
       "tweet_id": "2127824571483173273",
@@ -3650,6 +3669,43 @@
         "Sean Newcomb",
         "SV",
         "d091e5d8-401d-3005-ad8b-2e9f0b5d6420"
+      ]
+    },
+    {
+      "date": "2026-12-01T19:02:39.509079",
+      "generator": "hitter_analysis",
+      "tweet_id": "2127840817985237264",
+      "tags": [
+        "hitter_analysis",
+        "Joc Pederson"
+      ]
+    },
+    {
+      "date": "2026-12-02T15:03:08.266563",
+      "generator": "pitching_summary",
+      "tweet_id": "2128142907055984870",
+      "tags": [
+        "pitching_summary",
+        "Bryce Elder"
+      ]
+    },
+    {
+      "date": "2026-12-02T17:17:04.745037",
+      "generator": "best_offspeed",
+      "tweet_id": "2128176628975251861",
+      "tags": [
+        "best_offspeed",
+        "Sam Moll",
+        "CH"
+      ]
+    },
+    {
+      "date": "2026-12-02T19:02:42.054275",
+      "generator": "hitter_analysis",
+      "tweet_id": "2128203217292935359",
+      "tags": [
+        "hitter_analysis",
+        "Kazuma Okamoto"
       ]
     }
   ]
