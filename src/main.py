@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 
 from . import poster
@@ -23,7 +24,7 @@ async def run_post(slot: str, generator_name: str | None = None) -> None:
     """Generate and post content for a given slot.
 
     Slots: 'screenshot' (morning), 'text' (afternoon), 'evening',
-           'pitch_clip' (1 PM EST nasty-pitch video), 'biomechanics',
+           'pitch_clip' (1 PM ET and 8 PM ET nasty-pitch video), 'biomechanics',
            'daily', or 'all'.
     If generator_name is provided, run that specific generator instead.
     """
@@ -90,6 +91,26 @@ async def _generate_and_post(generator) -> None:
 
     log.info("Posting: %s", content.text[:80])
 
+    # Set once the main tweet exists. A failure after that must not drop the
+    # pitch-clip claim: the clip is already on the timeline.
+    published = _Published()
+    try:
+        await _publish(generator, content, published)
+    except Exception:
+        if not published.done and not DRY_RUN and generator.name == "pitch_clip":
+            from .content.pitch_clip import release_pitch_clip
+            release_pitch_clip(content.tags)
+        raise
+
+
+class _Published:
+    """Mutable flag shared with ``_publish``."""
+
+    def __init__(self) -> None:
+        self.done = False
+
+
+async def _publish(generator, content, published: _Published) -> None:
     has_image = content.image_path and content.image_path.exists()
     has_video = content.video_path and content.video_path.exists()
 
@@ -133,6 +154,8 @@ async def _generate_and_post(generator) -> None:
         tweet_id = poster.post_with_video(content.text, content.video_path)
     else:
         tweet_id = poster.post_text(content.text)
+
+    published.done = True
 
     if DRY_RUN:
         # Recording here would poison the de-dup history (e.g. newsroom's 14-day
@@ -243,6 +266,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     DRY_RUN = args.dry_run
+    if DRY_RUN:
+        os.environ["TJSTATS_DRY_RUN"] = "1"
+    else:
+        os.environ.pop("TJSTATS_DRY_RUN", None)
 
     try:
         asyncio.run(run_post(args.slot, args.generator))

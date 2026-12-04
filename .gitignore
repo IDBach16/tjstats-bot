@@ -8,6 +8,8 @@ screenshots/
 *.jpg
 *.mp4
 data/clips/
+data/*.lock
+data/*.json.tmp
 data/milb_cache/
 data/college_cache/
 !data/players.json
