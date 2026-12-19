@@ -1,8 +1,10 @@
 """Daily nasty-pitch clip: one pitcher, one pitch, the video, the metrics.
 
-Posted at 18:00 UTC (1 PM EST), between the noon pitching-analysis post and
-the 2 PM hitter card. The caption is the short PitchingNinja shape — name,
-velocity, pitch — plus one compact line of the pitch's own Statcast numbers.
+Posted twice a day. 18:00 UTC (1 PM ET) sits between the noon
+pitching-analysis post and the 2 PM hitter card. 01:00 UTC (8 PM ET) is the
+evening clip; nothing else runs overnight. The caption is the short
+PitchingNinja shape — name, velocity, pitch — plus one compact line of the
+pitch's own Statcast numbers.
 
 Where the numbers and the clip come from
 ----------------------------------------
@@ -37,11 +39,20 @@ empty leaderboard, and a completed 2026 board is what December uses.
 Which pitch
 -----------
 The pitcher is random among qualified arms this generator has not already
-featured (and not featured by anything else in the last few days). The
-pitch is not random. It has to clear a bar for its type — velocity, carry,
-drop, arm-side run, or glove-side sweep — and among those, a swing-and-miss
-outranks a harder pitch that was taken for a ball. Average 93 mph fastballs
-do not clear the fastball bar, which is the point.
+featured (and not featured by anything else in the last few days). The same
+pitcher is not posted twice on the same Eastern Time day, including when
+the pool finally wraps. The pitch is not random. It has to clear a bar for
+its type — velocity, carry, drop, arm-side run, or glove-side sweep — and
+among those, a swing-and-miss outranks a harder pitch that was taken for a
+ball. Average 93 mph fastballs do not clear the fastball bar, which is the
+point.
+
+A pitch that was already posted is never posted again. The id is the Stats
+API ``playId`` (the sporty-videos source id), and ``game_pk`` plus that id
+when the row has both. Both live in ``data/post_history.json`` on the
+pitch_clip row. The chosen pitch is claimed in that file before the tweet
+goes out, under a file lock, so the evening run and any overlapping run
+see it.
 """
 
 from __future__ import annotations
@@ -52,7 +63,8 @@ import os
 import random
 import time
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -73,10 +85,17 @@ MAX_PITCHERS = 8
 MAX_GAMES = 3
 MAX_VIDEOS_PER_GAME = 3
 
-# Posts, across every generator, that count as "just featured". At four
-# posts a day this is about five days, long enough that the morning
-# pitching summary and the 1 PM clip are not the same arm.
-RECENT_POSTS = 21
+# Posts, across every generator, that count as "just featured". At five
+# posts a day (summary, noon analysis, hitter card, two clips) this is
+# about five days, long enough that the morning pitching summary and either
+# clip are not the same arm.
+RECENT_POSTS = 25
+
+# The two clip times are fixed to EST (UTC-5), same as the rest of the
+# schedule. "Today" for "not the same pitcher twice" follows the clock the
+# posts are aimed at, so the 1 PM ET clip and the 8 PM ET clip (01:00 UTC
+# the next date) count as one day.
+_ET = ZoneInfo("America/New_York")
 
 # Savant's `min=` is a batters-faced floor, and min=250 returns an empty
 # file. min=50 is the widest board that still comes back. The pitch floor
@@ -349,6 +368,7 @@ def order_candidates(
     last_name: str | None,
     rng: random.Random,
     override: str = "",
+    same_day: set[str] | None = None,
 ) -> list[Pitcher]:
     """Random order, skipping arms this post has already used.
 
@@ -356,16 +376,29 @@ def order_candidates(
     player name in the last few days of posts, so the clip does not repeat
     the morning card. When ``own`` covers the whole pool the post has lapped
     the league; start over, still skipping whoever went out last.
-    ``override`` is the workflow's ``player`` input and ignores both.
+    ``same_day`` is everyone who already has a clip on today's Eastern Time
+    date. They stay skipped even after the pool wraps, so the 1 PM clip and
+    the 8 PM clip are never the same arm. ``override`` is the workflow's
+    ``player`` input and ignores the name filters. It does not make a
+    posted pitch legal again; that check is on the pitch id.
     """
+    blocked_today = same_day or set()
     if override.strip():
         wanted = override.strip().lower()
         return [p for p in pitchers if p.name.lower() == wanted]
-    fresh = [p for p in pitchers if p.name not in own and p.name not in recent]
+    fresh = [
+        p for p in pitchers
+        if p.name not in own and p.name not in recent and p.name not in blocked_today
+    ]
     if not fresh:
-        fresh = [p for p in pitchers if p.name not in own]
+        fresh = [p for p in pitchers if p.name not in own and p.name not in blocked_today]
     if not fresh:
-        fresh = [p for p in pitchers if p.name != last_name] or list(pitchers)
+        fresh = [
+            p for p in pitchers
+            if p.name != last_name and p.name not in blocked_today
+        ]
+    if not fresh:
+        fresh = [p for p in pitchers if p.name not in blocked_today]
     out = list(fresh)
     rng.shuffle(out)
     return out
@@ -659,11 +692,92 @@ def pitchers_from_games(games: list[tuple[str, int]], rng: random.Random) -> lis
     ]
 
 
-def _exclusion() -> tuple[set[str], set[str], str | None]:
-    from ..scheduler import _load_history, recent_generator_tags
+def _dry_run() -> bool:
+    return os.environ.get("TJSTATS_DRY_RUN") == "1"
 
-    own = set(recent_generator_tags("pitch_clip", index=1))
-    posts = _load_history().get("posts", [])
+
+def et_today(now: datetime | None = None) -> str:
+    """Eastern Time calendar day, as ``YYYY-MM-DD``."""
+    if now is None:
+        now = datetime.now(timezone.utc)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(_ET).date().isoformat()
+
+
+def et_day(iso_timestamp: str) -> str | None:
+    """Eastern Time date for a history timestamp. Naive timestamps are UTC."""
+    if not iso_timestamp:
+        return None
+    try:
+        parsed = datetime.fromisoformat(iso_timestamp)
+    except ValueError:
+        return iso_timestamp[:10]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(_ET).date().isoformat()
+
+
+def posted_pitch_identities(posts: list[dict]) -> set[str]:
+    """Play ids, and ``game_pk:play_id`` when a row has both.
+
+    A reservation with no tweet id counts. The evening run has to see the
+    afternoon pitch before that pitch has a tweet id, and a concurrent run
+    has to see a claim that has not been pushed yet.
+    """
+    found: set[str] = set()
+    for entry in posts:
+        if entry.get("generator") != "pitch_clip":
+            continue
+        tags = entry.get("tags") or []
+        play_id = str(tags[3]) if len(tags) > 3 and tags[3] else ""
+        game_pk = str(tags[4]) if len(tags) > 4 and tags[4] else ""
+        if play_id:
+            found.add(play_id)
+        if play_id and game_pk:
+            found.add(f"{game_pk}:{play_id}")
+    return found
+
+
+def is_repeat_pitch(pitch: Pitch, used: set[str]) -> bool:
+    """True when this pitch's play id or ``game_pk:play_id`` was already used."""
+    if not pitch.play_id or pitch.play_id in used:
+        return True
+    return f"{pitch.game_pk}:{pitch.play_id}" in used
+
+
+def rank_unposted(pitches: list[Pitch], used: set[str]) -> list[Pitch]:
+    """Notable pitches that have not been posted, nastiest first."""
+    fresh = [pitch for pitch in pitches if pitch.notable and not is_repeat_pitch(pitch, used)]
+    fresh.sort(key=lambda pitch: pitch.score, reverse=True)
+    return fresh
+
+
+def pitchers_posted_on_et_day(posts: list[dict], day: str) -> set[str]:
+    """Pitcher names with a pitch_clip row whose timestamp falls on ``day`` in ET."""
+    names: set[str] = set()
+    for entry in posts:
+        if entry.get("generator") != "pitch_clip":
+            continue
+        if et_day(str(entry.get("date") or "")) != day:
+            continue
+        tags = entry.get("tags") or []
+        if len(tags) > 1 and tags[1]:
+            names.add(str(tags[1]))
+    return names
+
+
+def exclusions_from_posts(
+    posts: list[dict], today_et: str
+) -> tuple[set[str], set[str], str | None, set[str]]:
+    """``own`` names, recent names, last clip name, and today's clip names."""
+    own: set[str] = set()
+    for entry in posts:
+        if entry.get("generator") != "pitch_clip":
+            continue
+        tags = entry.get("tags") or []
+        if len(tags) > 1 and tags[1]:
+            own.add(str(tags[1]))
     recent: set[str] = set()
     for entry in posts[-RECENT_POSTS:]:
         tags = entry.get("tags") or []
@@ -677,7 +791,91 @@ def _exclusion() -> tuple[set[str], set[str], str | None]:
         if len(tags) > 1 and tags[1]:
             last = str(tags[1])
         break
-    return own, recent, last
+    same_day = pitchers_posted_on_et_day(posts, today_et)
+    return own, recent, last, same_day
+
+
+def _posted_snapshot() -> list[dict]:
+    from ..post_history import history_lock, load_history
+
+    with history_lock():
+        return list(load_history().get("posts", []))
+
+
+def _refresh_posted_clips() -> None:
+    """On Actions, fold in a clip that was pushed after this job checked out."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or _dry_run():
+        return
+    from ..post_history import refresh_from_origin
+
+    try:
+        refresh_from_origin()
+    except Exception:
+        log.warning("Pitch clip: could not refresh post history", exc_info=True)
+
+
+def claim_pitch_clip(tags: list[str]) -> str:
+    """Claim ``tags`` in post history before the tweet is sent.
+
+    Returns ``ok`` when this process now owns the pitch, ``pitch`` when that
+    play id is already claimed or posted, and ``pitcher`` when the arm
+    already has a clip today (Eastern Time). The write is locked, so two
+    local runs cannot both walk away with the same pitch.
+    """
+    from ..post_history import history_lock, load_history, save_history, trim_posts
+
+    play_id = str(tags[3]) if len(tags) > 3 and tags[3] else ""
+    name = str(tags[1]) if len(tags) > 1 and tags[1] else ""
+    game_pk = str(tags[4]) if len(tags) > 4 and tags[4] else ""
+    if not play_id:
+        return "pitch"
+    override = os.environ.get("PITCHER_OVERRIDE", "").strip()
+    with history_lock():
+        history = load_history()
+        posts = history.setdefault("posts", [])
+        used = posted_pitch_identities(posts)
+        if play_id in used or (game_pk and f"{game_pk}:{play_id}" in used):
+            return "pitch"
+        if name and name in pitchers_posted_on_et_day(posts, et_today()) and not override:
+            return "pitcher"
+        posts.append({
+            "date": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+            "generator": "pitch_clip",
+            "tweet_id": "",
+            "tags": list(tags),
+        })
+        history["posts"] = trim_posts(posts)
+        save_history(history)
+        return "ok"
+
+
+def release_pitch_clip(tags: list[str]) -> None:
+    """Drop an unposted claim. A row that already has a tweet id stays."""
+    from ..post_history import history_lock, load_history, save_history
+
+    play_id = str(tags[3]) if len(tags) > 3 and tags[3] else ""
+    if not play_id:
+        return
+    with history_lock():
+        history = load_history()
+        posts = history.get("posts", [])
+        kept = []
+        removed = False
+        for entry in posts:
+            etags = entry.get("tags") or []
+            if (
+                not removed
+                and entry.get("generator") == "pitch_clip"
+                and not entry.get("tweet_id")
+                and len(etags) > 3
+                and str(etags[3]) == play_id
+            ):
+                removed = True
+                continue
+            kept.append(entry)
+        if removed:
+            history["posts"] = kept
+            save_history(history)
 
 
 def _clip_for_pitcher(
@@ -687,6 +885,10 @@ def _clip_for_pitcher(
     in_season_now: bool,
     rng: random.Random,
 ) -> PostContent | None:
+    override = os.environ.get("PITCHER_OVERRIDE", "").strip()
+    if not override and pitcher.name in pitchers_posted_on_et_day(_posted_snapshot(), et_today()):
+        log.info("%s already has a pitch clip today", pitcher.name)
+        return None
     games = fetch_game_log(pitcher.pitcher_id, season)
     if games is None:
         log.info("Game log failed for %s", pitcher.name)
@@ -700,11 +902,19 @@ def _clip_for_pitcher(
         if not pbp:
             continue
         pitches = pitches_in_game(pbp, pitcher, game_pk, game_date)
-        ranked = sorted((p for p in pitches if p.notable), key=lambda p: p.score, reverse=True)
-        if not ranked:
+        used = posted_pitch_identities(_posted_snapshot())
+        notable = [pitch for pitch in pitches if pitch.notable]
+        ranked = rank_unposted(pitches, used)
+        if not notable:
             log.info(
                 "%s on %s: %d tracked pitches, none notable",
                 pitcher.name, game_date, len(pitches),
+            )
+            continue
+        if not ranked:
+            log.info(
+                "%s on %s: %d notable pitches, all already posted",
+                pitcher.name, game_date, len(notable),
             )
             continue
         for pitch in ranked[:MAX_VIDEOS_PER_GAME]:
@@ -731,14 +941,26 @@ def _clip_for_pitcher(
                 reasons,
                 pitch.play_id,
             )
-            return PostContent(
+            tags = [
+                "pitch_clip", pitcher.name, pitch.pitch_type, pitch.play_id, str(game_pk),
+            ]
+            content = PostContent(
                 text=text,
                 video_path=path,
                 alt_text=(
                     f"{pitcher.name} throws a {pitch.velo:.1f} mph {pitch.pitch_name}"
                 ),
-                tags=["pitch_clip", pitcher.name, pitch.pitch_type, pitch.play_id],
+                tags=tags,
             )
+            if _dry_run():
+                return content
+            claimed = claim_pitch_clip(tags)
+            if claimed == "ok":
+                return content
+            if claimed == "pitcher":
+                log.info("%s already has a pitch clip today", pitcher.name)
+                return None
+            log.info("Pitch %s was claimed by another run", pitch.play_id)
         log.info("%s on %s: notable pitches had no video", pitcher.name, game_date)
     return None
 
@@ -749,6 +971,7 @@ class PitchClipGenerator(ContentGenerator):
     name = "pitch_clip"
 
     async def generate(self) -> PostContent:
+        _refresh_posted_clips()
         today = date.today()
         season = candidate_season(today)
         board = fetch_board(season)
@@ -787,9 +1010,13 @@ class PitchClipGenerator(ContentGenerator):
             return PostContent(text="")
 
         in_season_now = bool(recent_games)
-        own, recent_names, last = _exclusion()
+        own, recent_names, last, same_day = exclusions_from_posts(
+            _posted_snapshot(), et_today()
+        )
         override = os.environ.get("PITCHER_OVERRIDE", "")
-        ordered = order_candidates(pool, own, recent_names, last, random.Random(), override)
+        ordered = order_candidates(
+            pool, own, recent_names, last, random.Random(), override, same_day
+        )
         if override.strip() and not ordered:
             log.warning("PITCHER_OVERRIDE %r is not in the %s pool", override, season)
             return PostContent(text="")

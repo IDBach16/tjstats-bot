@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import logging
-from datetime import date, datetime
-from pathlib import Path
+from datetime import date
 
-from .config import DATA_DIR
 from .content.base import ContentGenerator
+from .post_history import (  # noqa: F401 — re-exported; callers import these from here
+    HISTORY_LIMIT,
+    HISTORY_PATH,
+    load_history as _load_history,
+    record_post,
+    recent_generator_tags,
+    save_history as _save_history,
+    was_recently_posted,
+)
 
 # Screenshot generators
 from .content.ss_pitching import PitchingSummaryScreenshot
@@ -71,26 +76,6 @@ from .content.newsroom import NewsroomGenerator
 
 # One pitch, on video, with the pitch's own velocity and movement.
 from .content.pitch_clip import PitchClipGenerator
-
-log = logging.getLogger(__name__)
-
-HISTORY_PATH = DATA_DIR / "post_history.json"
-
-# How many posts to keep. THIS IS THE REAL CEILING ON DE-DUPLICATION -- a
-# generator cannot avoid repeating someone it can no longer see.
-#
-# It was 200. At the old ~3.4 posts/day that was 58 days of memory, which is how
-# Mookie Betts got posted seven times between July and September: the pool had
-# hundreds of hitters in it, but the bot could only remember the last two months.
-#
-# Sizing it: at 2 posts/day, 1000 entries is ~500 days. The pools are 245
-# qualified hitters and ~186 unposted qualified pitchers, so each generator can
-# work all the way through its field -- twice over -- before the oldest entry
-# falls off. Cost is about 225 KB of JSON, committed by the workflow each run.
-#
-# If the schedule speeds up again, raise this: the number that matters is
-# ENTRIES / POSTS-PER-DAY >= the days it takes to exhaust the pool.
-HISTORY_LIMIT = 1000
 
 # Registry of all generators by name (for --generator CLI flag)
 GENERATORS: dict[str, type[ContentGenerator]] = {
@@ -160,6 +145,8 @@ DAILY_GENERATORS: list[type[ContentGenerator]] = []
 # ('pitch_clip' slot, gens[3]). A random qualified pitcher, one standout
 # pitch, the Savant clip plus velocity and movement. It is its own slot, not
 # another entry in _IDEAS, so the noon rotation stays on the same four-day cycle.
+# The workflow runs that same slot a second time at 01:00 UTC (8 PM ET).
+# Still one generator here: a second entry would shift the noon rotation.
 _IDEAS = (ThrowItMoreGenerator, EraVsSkillGenerator, BestOffspeedGenerator, BatMissersGenerator)
 
 # Monday=0 … Sunday=6.
@@ -183,61 +170,3 @@ def get_generators_for_today() -> list[ContentGenerator]:
 def get_daily_generators() -> list[ContentGenerator]:
     """Daily generators, if any. Empty since the Reds summary came out."""
     return [cls() for cls in DAILY_GENERATORS]
-
-
-# ── Post history ──────────────────────────────────────────────────────
-
-def _load_history() -> dict:
-    if HISTORY_PATH.exists():
-        return json.loads(HISTORY_PATH.read_text())
-    return {"posts": []}
-
-
-def _save_history(data: dict) -> None:
-    HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    HISTORY_PATH.write_text(json.dumps(data, indent=2))
-
-
-def record_post(
-    generator_name: str, tweet_id: str, tags: list[str]
-) -> None:
-    """Append a post entry to the history file."""
-    history = _load_history()
-    history["posts"].append({
-        "date": datetime.utcnow().isoformat(),
-        "generator": generator_name,
-        "tweet_id": tweet_id,
-        "tags": tags,
-    })
-    history["posts"] = history["posts"][-HISTORY_LIMIT:]
-    _save_history(history)
-    log.info("Recorded post %s from %s", tweet_id, generator_name)
-
-
-def was_recently_posted(tag: str, lookback: int = 7) -> bool:
-    """Check if a tag appeared in the last `lookback` posts."""
-    history = _load_history()
-    recent = history.get("posts", [])[-lookback:]
-    for entry in recent:
-        if tag in entry.get("tags", []):
-            return True
-    return False
-
-
-def recent_generator_tags(
-    generator_name: str, index: int = 1, lookback: int = HISTORY_LIMIT
-) -> set[str]:
-    """Return the tag values at position ``index`` for recent posts from a
-    given generator — e.g. every featured player name (tags[1]) the
-    ``draft_prospect`` generator has already posted, for cross-run
-    de-duplication so it doesn't repeat the same prospect."""
-    history = _load_history()
-    recent = history.get("posts", [])[-lookback:]
-    out: set[str] = set()
-    for entry in recent:
-        if entry.get("generator") != generator_name:
-            continue
-        tags = entry.get("tags", [])
-        if len(tags) > index and tags[index]:
-            out.add(tags[index])
-    return out
