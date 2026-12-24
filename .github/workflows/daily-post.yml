@@ -8,7 +8,8 @@ on:
     # with nothing to run still costs an Actions minute and shows up as a green
     # run that posted nothing, so the crons go with the schedule.
     # 18:00 UTC came back on 2026-12-01 as the nasty-pitch clip (a real post,
-    # not the old newsroom thread).
+    # not the old newsroom thread). A second clip was added at 01:00 UTC
+    # (8 PM ET). The daytime crons are unchanged.
     #
     # 10 AM EST (UTC-5) = 15:00 UTC — Pitching Summary card
     - cron: '0 15 * * *'
@@ -24,6 +25,11 @@ on:
     - cron: '0 18 * * *'
     # 2 PM EST (UTC-5) = 19:00 UTC — Hitter Analysis (Swing+ card)
     - cron: '0 19 * * *'
+    # 8 PM ET (UTC-5) = 01:00 UTC — second nasty pitch clip. Next UTC date,
+    # same Eastern evening as the 1 PM clip. Nothing else is scheduled
+    # overnight, so this does not land on the 10 AM card or the noon /
+    # 1 PM / 2 PM posts.
+    - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
       slot:
@@ -140,7 +146,14 @@ jobs:
             echo "catchup=" >> $GITHUB_OUTPUT
           else
             HOUR=$(date -u +%H)
-            if [ "$HOUR" -ge 19 ]; then
+            if [ "$HOUR" -eq 1 ]; then
+              # 8 PM ET (01:00 UTC) — second nasty pitch clip.
+              # Hour 1 is below 16, so without this branch the else below
+              # would post the morning pitching summary.
+              echo "slot=pitch_clip" >> $GITHUB_OUTPUT
+              echo "generator=" >> $GITHUB_OUTPUT
+              echo "catchup=" >> $GITHUB_OUTPUT
+            elif [ "$HOUR" -ge 19 ]; then
               # 2 PM EST (19:00 UTC) — Hitter Analysis (text slot)
               echo "slot=text" >> $GITHUB_OUTPUT
               echo "generator=" >> $GITHUB_OUTPUT
@@ -233,6 +246,4 @@ jobs:
         run: |
           git config user.name "tjstats-bot"
           git config user.email "bot@tjstats.local"
-          git add data/post_history.json
-          git diff --cached --quiet || git commit -m "Update post history [skip ci]"
-          git push || echo "Warning: git push failed (transient error), skipping"
+          python -c "from src.post_history import push_post_history; push_post_history()"
